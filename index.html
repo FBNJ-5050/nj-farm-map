@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>New Jersey Farms — Live Map</title>
+
+  <!-- Leaflet + marker clustering (CDN) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <style>
+    :root {
+      --ink: #1a2b22;
+      --green: #2e7d4f;
+      --green-d: #1f5e3a;
+      --amber: #d98324;
+      --panel: rgba(255, 255, 255, 0.97);
+      --line: #e3e6e2;
+      --shadow: 0 6px 28px rgba(20, 40, 30, 0.16);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    #map { position: absolute; inset: 0; background: #eef1ee; }
+
+    /* ---- control panel ---- */
+    #panel {
+      position: absolute; z-index: 1000; top: 16px; left: 16px;
+      width: 304px; max-width: calc(100vw - 32px);
+      background: var(--panel); border: 1px solid var(--line);
+      border-radius: 16px; box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    #panel header {
+      padding: 16px 18px 12px;
+      background: linear-gradient(135deg, var(--green) 0%, var(--green-d) 100%);
+      color: #fff;
+    }
+    #panel header h1 { margin: 0; font-size: 17px; letter-spacing: -0.2px; }
+    #panel header p { margin: 3px 0 0; font-size: 12px; opacity: 0.85; }
+    .count { font-variant-numeric: tabular-nums; font-weight: 700; }
+    .body { padding: 14px 16px 16px; }
+
+    .field { margin-bottom: 11px; }
+    .field label {
+      display: block; font-size: 11px; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.4px; color: #67756c; margin-bottom: 5px;
+    }
+    input[type="search"], select {
+      width: 100%; padding: 8px 10px; font-size: 14px;
+      border: 1px solid var(--line); border-radius: 9px; background: #fff;
+      color: var(--ink); outline: none;
+    }
+    input[type="search"]:focus, select:focus { border-color: var(--green); }
+
+    .sources { display: flex; flex-direction: column; gap: 7px; }
+    .src {
+      display: flex; align-items: center; gap: 9px; font-size: 13px;
+      color: var(--ink); cursor: pointer; user-select: none;
+    }
+    .src input { width: 15px; height: 15px; accent-color: var(--green); cursor: pointer; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+    .dot.preserved { background: var(--green); }
+    .dot.osm { background: var(--amber); }
+    .src .n { margin-left: auto; color: #8a978d; font-variant-numeric: tabular-nums; font-size: 12px; }
+
+    .toggle-row { display:flex; align-items:center; gap:9px; font-size:13px; color:var(--ink); cursor:pointer; margin-top:4px; }
+    .toggle-row input { width:15px; height:15px; accent-color: var(--green); cursor:pointer; }
+
+    .note { margin-top: 12px; font-size: 11px; line-height: 1.45; color: #8a978d; }
+
+    /* ---- pins ---- */
+    .pin { filter: drop-shadow(0 2px 2px rgba(0,0,0,0.3)); }
+    /* ---- county labels ---- */
+    .county-label {
+      background: none; border: none; box-shadow: none;
+      color: #3a4a40; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.5px;
+      text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
+      white-space: nowrap; pointer-events: none; text-align: center;
+    }
+    /* ---- popup ---- */
+    .leaflet-popup-content { margin: 12px 14px; }
+    .pop-name { font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.25; }
+    .pop-type { display:inline-block; margin-top:6px; font-size:11px; font-weight:600;
+      padding: 2px 8px; border-radius: 20px; background:#eef4ef; color: var(--green-d); }
+    .pop-type.osm { background:#fdf1e3; color:#9a5a13; }
+    .pop-loc { margin-top: 8px; font-size: 13px; color: #5a6a60; }
+    .pop-loc b { color: var(--ink); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="panel">
+    <header>
+      <h1>🌱 New Jersey Farms</h1>
+      <p><span class="count" id="count">…</span> farms shown · drop a pin, click for details</p>
+    </header>
+    <div class="body">
+      <div class="field">
+        <label for="search">Search by name</label>
+        <input id="search" type="search" placeholder="e.g. Donaldson, Alstede…" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="county">County</label>
+        <select id="county"><option value="">All counties</option></select>
+      </div>
+      <div class="field">
+        <label>Sources</label>
+        <div class="sources">
+          <label class="src"><input type="checkbox" id="src-preserved" checked />
+            <span class="dot preserved"></span> Preserved farms (official)
+            <span class="n" id="n-preserved"></span></label>
+          <label class="src"><input type="checkbox" id="src-osm" checked />
+            <span class="dot osm"></span> Farm shops &amp; markets (OSM)
+            <span class="n" id="n-osm"></span></label>
+        </div>
+      </div>
+      <label class="toggle-row"><input type="checkbox" id="toggle-counties" checked /> Show county boundaries</label>
+      <p class="note" id="note"></p>
+    </div>
+  </div>
+
+  <!-- baked-in data -->
+  <script src="data/counties.js"></script>
+  <script src="data/farms.js"></script>
+  <script>
+    const FARMS = (window.NJ_FARMS || []);
+    const COUNTIES = (window.NJ_COUNTIES || { type: "FeatureCollection", features: [] });
+
+    // ---- map ----
+    const map = L.map("map", { zoomControl: true, preferCanvas: true })
+      .setView([40.07, -74.55], 8);
+
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+      attribution: '&copy; OpenStreetMap, &copy; CARTO',
+      subdomains: "abcd", maxZoom: 19,
+    }).addTo(map);
+
+    // ---- county boundaries + labels ----
+    const countyLayer = L.geoJSON(COUNTIES, {
+      style: { color: "#2e7d4f", weight: 1.4, opacity: 0.65, fill: false,
+               dashArray: "4 3" },
+      interactive: false,
+    });
+    const labelLayer = L.layerGroup();
+    function centroid(geom) {
+      let sx = 0, sy = 0, n = 0;
+      (function walk(c){ if(typeof c[0]==="number"){sx+=c[0];sy+=c[1];n++;} else c.forEach(walk); })(geom.coordinates);
+      return n ? [sy/n, sx/n] : null;
+    }
+    COUNTIES.features.forEach((f) => {
+      const c = centroid(f.geometry); if (!c) return;
+      const name = (f.properties.BASENAME || f.properties.NAME || "").replace(/\s+County$/i, "");
+      L.marker(c, { interactive: false, icon: L.divIcon({
+        className: "county-label", html: name, iconSize: [90, 14], iconAnchor: [45, 7],
+      }) }).addTo(labelLayer);
+    });
+    countyLayer.addTo(map);
+    labelLayer.addTo(map);
+
+    // Fit to NJ. Re-fit after layout settles — if the container is still
+    // sizing (0×0) when this first runs, Leaflet would otherwise max-zoom.
+    const NJ_BOUNDS = countyLayer.getBounds();
+    function fitNJ() {
+      map.invalidateSize();
+      map.fitBounds(NJ_BOUNDS, { padding: [20, 20] });
+    }
+    fitNJ();
+    window.addEventListener("load", fitNJ);
+    setTimeout(fitNJ, 250);
+    // Self-correct if the container only gets its real size after first paint
+    // (some embedded/preview contexts start at 0×0). Re-fit once it has size.
+    let _fitted = false;
+    new ResizeObserver(() => {
+      const s = map.getSize();
+      if (s.x > 0 && s.y > 0 && !_fitted) { _fitted = true; fitNJ(); }
+    }).observe(document.getElementById("map"));
+    // expose for debugging
+    window.map = map;
+
+    // ---- pin icons (teardrop "needle drop") ----
+    function pinIcon(color) {
+      return L.divIcon({
+        className: "pin",
+        html: `<svg width="22" height="30" viewBox="0 0 22 30" xmlns="http://www.w3.org/2000/svg">
+          <path d="M11 0C5 0 0 4.8 0 10.8 0 18.7 11 30 11 30s11-11.3 11-19.2C22 4.8 17 0 11 0z" fill="${color}"/>
+          <circle cx="11" cy="11" r="4" fill="#fff"/></svg>`,
+        iconSize: [22, 30], iconAnchor: [11, 30], popupAnchor: [0, -28],
+      });
+    }
+    const ICONS = {
+      "NJ Preserved Farmland": pinIcon("#2e7d4f"),
+      "OpenStreetMap": pinIcon("#d98324"),
+    };
+
+    // ---- clustered markers ----
+    const cluster = L.markerClusterGroup({
+      chunkedLoading: true, maxClusterRadius: 50, spiderfyOnMaxZoom: true,
+      iconCreateFunction: (c) => {
+        const n = c.getChildCount();
+        const size = n < 25 ? 34 : n < 150 ? 42 : 52;
+        return L.divIcon({
+          html: `<div style="background:rgba(46,125,79,0.92);color:#fff;width:${size}px;height:${size}px;
+                 line-height:${size}px;border-radius:50%;text-align:center;font-weight:700;font-size:13px;
+                 border:3px solid rgba(255,255,255,0.85);box-shadow:0 2px 8px rgba(0,0,0,0.25)">${n}</div>`,
+          className: "", iconSize: [size, size],
+        });
+      },
+    });
+
+    function esc(s){ return (s==null?"":String(s)).replace(/[&<>"]/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m])); }
+    function popupHtml(f) {
+      const osm = f.source === "OpenStreetMap";
+      const loc = [f.town, f.county ? f.county + " County" : null].filter(Boolean).join(", ");
+      return `<div class="pop-name">${esc(f.name)}</div>
+        <span class="pop-type ${osm?"osm":""}">${esc(f.type || (osm?"Farm":"Preserved farm"))}</span>
+        ${loc ? `<div class="pop-loc">📍 <b>${esc(loc)}</b></div>` : ""}`;
+    }
+
+    // build markers once, filter by toggling membership
+    const markers = FARMS.map((f) => {
+      const m = L.marker([f.lat, f.lng], { icon: ICONS[f.source] || ICONS["OpenStreetMap"] });
+      m.bindPopup(popupHtml(f));
+      m._farm = f;
+      return m;
+    });
+    map.addLayer(cluster);
+
+    // ---- counts & county dropdown ----
+    const countsBySource = FARMS.reduce((a, f) => (a[f.source] = (a[f.source]||0)+1, a), {});
+    document.getElementById("n-preserved").textContent = countsBySource["NJ Preserved Farmland"] || 0;
+    document.getElementById("n-osm").textContent = countsBySource["OpenStreetMap"] || 0;
+
+    const counties = [...new Set(FARMS.map(f => f.county).filter(Boolean))].sort();
+    const sel = document.getElementById("county");
+    counties.forEach(c => { const o = document.createElement("option"); o.value = c; o.textContent = c; sel.appendChild(o); });
+
+    document.getElementById("note").textContent =
+      `${FARMS.length.toLocaleString()} farms from official NJ preserved-farmland records + OpenStreetMap. ` +
+      `Not every working farm is publicly mapped — this is the best available coverage.`;
+
+    // ---- filtering ----
+    const $search = document.getElementById("search");
+    const $county = document.getElementById("county");
+    const $pre = document.getElementById("src-preserved");
+    const $osm = document.getElementById("src-osm");
+    const $count = document.getElementById("count");
+
+    function applyFilters() {
+      const q = $search.value.trim().toLowerCase();
+      const cty = $county.value;
+      const wantPre = $pre.checked, wantOsm = $osm.checked;
+      const visible = [];
+      for (const m of markers) {
+        const f = m._farm;
+        const okSrc = f.source === "NJ Preserved Farmland" ? wantPre : wantOsm;
+        const okCty = !cty || f.county === cty;
+        const okQ = !q || (f.name && f.name.toLowerCase().includes(q));
+        if (okSrc && okCty && okQ) visible.push(m);
+      }
+      cluster.clearLayers();
+      cluster.addLayers(visible);
+      $count.textContent = visible.length.toLocaleString();
+    }
+
+    let t;
+    $search.addEventListener("input", () => { clearTimeout(t); t = setTimeout(applyFilters, 160); });
+    $county.addEventListener("change", applyFilters);
+    $pre.addEventListener("change", applyFilters);
+    $osm.addEventListener("change", applyFilters);
+    document.getElementById("toggle-counties").addEventListener("change", (e) => {
+      if (e.target.checked) { map.addLayer(countyLayer); map.addLayer(labelLayer); }
+      else { map.removeLayer(countyLayer); map.removeLayer(labelLayer); }
+    });
+
+    applyFilters(); // initial render
+  </script>
+</body>
+</html>
