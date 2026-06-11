@@ -408,6 +408,17 @@ async function main() {
   log(`• County-tagged: ${withCounty}/${all.length}`);
 
   // ---- write browser data files ----
+  // Round county coords to 5 decimals (~1m precision) — TIGER source ships
+  // with 14 decimals which bloats the file ~10×. Visually identical.
+  const roundCoords = (c) => {
+    if (typeof c[0] === "number") return [+c[0].toFixed(5), +c[1].toFixed(5)];
+    return c.map(roundCoords);
+  };
+  for (const f of counties.features) {
+    if (f.geometry && f.geometry.coordinates) {
+      f.geometry.coordinates = roundCoords(f.geometry.coordinates);
+    }
+  }
   const countiesOut =
     "window.NJ_COUNTIES = " + JSON.stringify(counties) + ";\n";
   fs.writeFileSync(path.join(DATA_DIR, "counties.js"), countiesOut);
